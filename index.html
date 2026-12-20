@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Seguimiento de entregas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!--
+CONFIGURACIÓN (haz esto una sola vez):
+1. Entra a https://console.firebase.google.com y crea un proyecto.
+2. Dentro del proyecto: Compilación > Realtime Database > Crear base de datos.
+3. Configuración del proyecto > Tus apps > Web (</>) > registra la app y copia los valores de firebaseConfig.
+4. Pega esos valores abajo, en FIREBASE_CONFIG (incluye databaseURL).
+5. En Realtime Database > Reglas, usa lo siguiente mientras pruebas:
+   { "rules": { ".read": true, ".write": true } }
+   OJO: así cualquiera con el enlace puede leer y escribir. Antes de usarlo en serio hay que agregar acceso con contraseña.
+6. Sube este archivo como index.html a tu alojamiento. Debe abrirse con https:// para que funcione el GPS.
+Panel del administrador: tu-sitio/    |    Repartidores: tu-sitio/#repartidor
+-->
+<style>
+:root{color-scheme:light;--bg:#f6f7f9;--fg:#1c1f24;--card:#fff;--line:#dde1e7;--mut:#667085;--acc:#2563eb;--ok:#16a34a;--warn:#d97706;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#14171c;--fg:#eceff4;--card:#1d2128;--line:#30363f;--mut:#98a2b3;--acc:#5b8def}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#14171c;--fg:#eceff4;--card:#1d2128;--line:#30363f;--mut:#98a2b3;--acc:#5b8def}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:720px;margin:0 auto;padding:12px}
+h1{font-size:20px;margin:4px 0 10px}
+h2{font-size:16px;margin:0 0 8px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs button{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+button,select,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 12px;min-height:42px}
+button{cursor:pointer}
+button.on,button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1 1 140px}
+.item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.mut{color:var(--mut);font-size:14px}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+svg{width:100%;height:auto;display:block;background:var(--bg);border-radius:8px}
+#msg{color:var(--warn);font-size:14px;min-height:20px;margin:0 0 8px}
+.hint{background:var(--bg);border-radius:8px;padding:8px 10px;font-size:14px;color:var(--mut);margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<h1>🛵 Seguimiento de entregas</h1>
+<div class="tabs">
+  <button id="tabA">Panel del administrador</button>
+  <button id="tabD">Soy repartidor</button>
+</div>
+<p id="msg">Conectando…</p>
+
+<section id="viewA">
+  <div class="card">
+    <h2>Mapa en vivo</h2>
+    <svg id="map" viewBox="0 0 400 260" role="img" aria-label="Posición de los repartidores"></svg>
+    <div class="hint">Esquema de posiciones relativas. El mapa de calles se agrega en la siguiente etapa.</div>
+  </div>
+  <div class="card"><h2>Repartidores</h2><div id="drv"></div></div>
+  <div class="card">
+    <h2>Nuevo pedido</h2>
+    <div class="row">
+      <input id="cli" placeholder="Cliente">
+      <input id="dir" placeholder="Dirección">
+      <select id="asg"></select>
+      <button class="go" id="add">Agregar</button>
+    </div>
+  </div>
+  <div class="card"><h2>Pedidos</h2><div id="ordA"></div></div>
+</section>
+
+<section id="viewD" hidden>
+  <div class="card">
+    <h2>¿Quién eres?</h2>
+    <select id="me" style="width:100%"></select>
+    <div class="row" style="margin-top:8px">
+      <button id="share">Compartir mi ubicación</button>
+      <button id="sim">Simular movimiento (prueba)</button>
+    </div>
+    <div class="hint" id="shareInfo">Deja esta pantalla encendida mientras haces tu ruta.</div>
+  </div>
+  <div class="card"><h2>Mis pedidos</h2><div id="ordD"></div></div>
+</section>
+</main>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+/* ===== PEGA AQUÍ TU CONFIGURACIÓN DE FIREBASE ===== */
+const FIREBASE_CONFIG={
+  apiKey:"",
+  authDomain:"",
+  databaseURL:"",
+  projectId:"",
+  appId:""
+};
+/* ================================================== */
+
+const NAMES={d1:"Repartidor 1",d2:"Repartidor 2",d3:"Repartidor 3",d4:"Repartidor 4"};
+const COLORS=["#2563eb","#16a34a","#d97706","#9333ea"];
+const IDS=Object.keys(NAMES);
+const state={drivers:{},orders:[]};
+let rdb=null,me=IDS[0],watchId=null,simTimer=null,last=0,sim={lat:0,lng:0},wake=null;
+const $=id=>document.getElementById(id);
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function msg(t){$("msg").textContent=t||""}
+function ago(t){const s=Math.round((Date.now()-t)/1000);return s<60?"hace "+s+" s":"hace "+Math.round(s/60)+" min"}
+function online(d){return d&&Date.now()-d.t<120000}
+function err(e){msg("Algo falló: "+((e&&e.message)||"intenta de nuevo"))}
+
+/* ---- pestañas: #repartidor abre la vista del repartidor ---- */
+function route(){
+  const d=location.hash==="#repartidor";
+  $("viewA").hidden=d;$("viewD").hidden=!d;
+  $("tabA").className=d?"":"on";$("tabD").className=d?"on":"";
+  render();
+}
+$("tabA").onclick=()=>{location.hash="";route()};
+$("tabD").onclick=()=>{location.hash="repartidor";route()};
+window.addEventListener("hashchange",route);
+
+/* ---- selectores ---- */
+IDS.forEach(id=>{
+  for(const s of [$("asg"),$("me")]){const o=el("option",null,NAMES[id]);o.value=id;s.appendChild(o)}
+});
+try{const v=localStorage.getItem("me");if(v&&NAMES[v]){me=v;$("me").value=v}}catch(e){}
+$("me").onchange=()=>{me=$("me").value;try{localStorage.setItem("me",me)}catch(e){};render()};
+
+/* ---- panel: mapa, repartidores y pedidos ---- */
+function renderMap(){
+  const svg=$("map");svg.textContent="";
+  const pts=IDS.map((id,i)=>({id,i,d:state.drivers[id]})).filter(p=>p.d&&typeof p.d.lat==="number");
+  const ns="http://www.w3.org/2000/svg";
+  if(!pts.length){const t=document.createElementNS(ns,"text");t.setAttribute("x",200);t.setAttribute("y",130);t.setAttribute("text-anchor","middle");t.setAttribute("fill","#888");t.textContent="Aún no hay repartidores conectados";svg.appendChild(t);return}
+  const lats=pts.map(p=>p.d.lat),lngs=pts.map(p=>p.d.lng);
+  const minLat=Math.min(...lats),maxLat=Math.max(...lats),minLng=Math.min(...lngs),maxLng=Math.max(...lngs);
+  const sp=Math.max(maxLat-minLat,maxLng-minLng,0.002);
+  const k=200/sp,cx=(minLng+maxLng)/2,cy=(minLat+maxLat)/2;
+  pts.forEach(p=>{
+    const x=200+(p.d.lng-cx)*k,y=130-(p.d.lat-cy)*k;
+    const c=online(p.d)?COLORS[p.i]:"#98a2b3";
+    const g=document.createElementNS(ns,"g");
+    const ci=document.createElementNS(ns,"circle");
+    ci.setAttribute("cx",x);ci.setAttribute("cy",y);ci.setAttribute("r",9);ci.setAttribute("fill",c);
+    const tx=document.createElementNS(ns,"text");
+    tx.setAttribute("x",x);tx.setAttribute("y",y-14);tx.setAttribute("text-anchor","middle");tx.setAttribute("font-size","13");tx.setAttribute("fill","currentColor");tx.textContent=NAMES[p.id];
+    g.appendChild(ci);g.appendChild(tx);svg.appendChild(g);
+  });
+}
+function renderDrivers(){
+  const box=$("drv");box.textContent="";
+  IDS.forEach((id,i)=>{
+    const d=state.drivers[id],n=state.orders.filter(o=>o.driver===id&&o.estado!=="entregado").length;
+    const r=el("div","item"),l=el("div");
+    const dot=el("span","dot");dot.style.background=online(d)?COLORS[i]:"#98a2b3";
+    l.appendChild(dot);l.appendChild(document.createTextNode(NAMES[id]));
+    l.appendChild(el("div","mut",d?(online(d)?"En línea, "+ago(d.t):"Sin señal, "+ago(d.t)):"Nunca se ha conectado"));
+    r.appendChild(l);r.appendChild(el("span","tag",n+" pendiente"+(n===1?"":"s")));
+    box.appendChild(r);
+  });
+}
+const LBL={pendiente:"Pendiente",camino:"En camino",entregado:"Entregado"};
+function btn(t,f){const b=el("button",null,t);b.onclick=f;return b}
+function setEstado(id,estado){if(rdb)rdb.ref("orders/"+id).update({estado}).catch(err)}
+function renderOrders(box,list,driverView){
+  box.textContent="";
+  if(!list.length){box.appendChild(el("div","mut","No hay pedidos."));return}
+  list.forEach(o=>{
+    const r=el("div","item"),l=el("div");
+    l.appendChild(el("strong",null,o.cliente||"Sin nombre"));
+    l.appendChild(el("div","mut",o.direccion||""));
+    if(!driverView)l.appendChild(el("div","mut","Lo lleva: "+(NAMES[o.driver]||"—")));
+    r.appendChild(l);
+    const a=el("div");a.style.cssText="display:flex;gap:6px;align-items:center";
+    a.appendChild(el("span","tag",LBL[o.estado]||o.estado));
+    if(driverView){
+      if(o.estado==="pendiente")a.appendChild(btn("Salí",()=>setEstado(o.id,"camino")));
+      if(o.estado==="camino")a.appendChild(btn("Entregado",()=>setEstado(o.id,"entregado")));
+    }else a.appendChild(btn("✕",()=>{if(rdb)rdb.ref("orders/"+o.id).remove().catch(err)}));
+    r.appendChild(a);box.appendChild(r);
+  });
+}
+function render(){
+  if(!$("viewA").hidden){renderMap();renderDrivers();renderOrders($("ordA"),state.orders.slice().sort((a,b)=>b.t-a.t),false)}
+  else renderOrders($("ordD"),state.orders.filter(o=>o.driver===me&&o.estado!=="entregado").sort((a,b)=>a.t-b.t),true);
+}
+$("add").onclick=()=>{
+  const c=$("cli").value.trim(),d=$("dir").value.trim();
+  if(!c||!d){msg("Escribe el cliente y la dirección.");return}
+  if(!rdb){msg("Aún no hay conexión.");return}
+  const id="o"+Date.now();
+  rdb.ref("orders/"+id).set({id,cliente:c,direccion:d,driver:$("asg").value,estado:"pendiente",t:Date.now()}).then(()=>{$("cli").value="";$("dir").value="";msg("")}).catch(err);
+};
+
+/* ---- repartidor: compartir ubicación ---- */
+function push(lat,lng){
+  const now=Date.now();if(now-last<4000||!rdb)return;last=now;
+  rdb.ref("drivers/"+me).set({id:me,lat,lng,t:now}).catch(err);
+}
+async function keepAwake(){try{if(navigator.wakeLock)wake=await navigator.wakeLock.request("screen")}catch(e){}}
+function releaseAwake(){try{if(wake){wake.release();wake=null}}catch(e){}}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&(watchId!=null||simTimer))keepAwake()});
+function stopAll(){
+  if(watchId!=null){navigator.geolocation.clearWatch(watchId);watchId=null}
+  if(simTimer){clearInterval(simTimer);simTimer=null}
+  releaseAwake();
+  $("share").className="";$("sim").className="";$("share").textContent="Compartir mi ubicación";$("sim").textContent="Simular movimiento (prueba)";
+}
+$("share").onclick=()=>{
+  if(watchId!=null){stopAll();$("shareInfo").textContent="Dejaste de compartir.";return}
+  stopAll();
+  if(!navigator.geolocation){msg("Este navegador no permite ubicación.");return}
+  watchId=navigator.geolocation.watchPosition(p=>{msg("");push(p.coords.latitude,p.coords.longitude)},e=>{
+    const m={1:"El navegador bloqueó la ubicación para esta página (error 1). Revisa el permiso del sitio y que la dirección empiece con https://.",2:"El teléfono no pudo determinar tu posición (error 2). Activa el GPS.",3:"Se agotó el tiempo esperando el GPS (error 3). Prueba en un lugar abierto."};
+    msg(m[e.code]||"Error de ubicación: "+e.message);stopAll();
+  },{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+  keepAwake();
+  $("share").className="on";$("share").textContent="Compartiendo… (toca para parar)";
+  $("shareInfo").textContent="Mantén esta pantalla encendida y abierta.";
+};
+$("sim").onclick=()=>{
+  if(simTimer){stopAll();return}
+  stopAll();sim={lat:Math.random()*0.01,lng:Math.random()*0.01};
+  const tick=()=>{sim.lat+=(Math.random()-0.4)*0.0008;sim.lng+=(Math.random()-0.4)*0.0008;last=0;push(sim.lat,sim.lng)};
+  tick();simTimer=setInterval(tick,5000);
+  $("sim").className="on";$("sim").textContent="Simulando… (toca para parar)";
+};
+
+/* ---- conexión a Firebase ---- */
+function init(){
+  if(!FIREBASE_CONFIG.databaseURL||!window.firebase){
+    msg("Falta pegar la configuración de Firebase en el archivo (FIREBASE_CONFIG).");return;
+  }
+  try{
+    firebase.initializeApp(FIREBASE_CONFIG);
+    rdb=firebase.database();
+  }catch(e){err(e);return}
+  msg("");
+  rdb.ref("drivers").on("value",s=>{state.drivers=s.val()||{};render()},err);
+  rdb.ref("orders").on("value",s=>{state.orders=Object.values(s.val()||{});render()},err);
+}
+setInterval(()=>{if(!$("viewA").hidden){renderMap();renderDrivers()}},5000);
+route();init();
+</script>
+</body>
+</html>
